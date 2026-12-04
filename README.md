@@ -11,6 +11,8 @@ Este módulo permite crear y configurar colas Amazon SQS (Simple Queue Service) 
 - Políticas de acceso personalizables
 - Nomenclatura y etiquetado estandarizado
 - Lambda triggers opcionales con soporte para batching, concurrencia y reporte de fallos parciales
+- Lambda triggers que pueden mantenerse **pausados** (`paused`) sin destruir el event source mapping
+- Redrive hacia una cola existente (ARN externo u otra cola del mismo `sqs_config`) sin crear DLQ propia
 
 ## Uso
 
@@ -178,9 +180,12 @@ sqs_config = {
     redrive_policy = {        # Opcional - Configuración de DLQ automática
       max_receive_count             = number   # Intentos antes de enviar a DLQ
       dlq_message_retention_seconds = number   # Opcional, default: 1209600 (14 días)
+      dead_letter_target_arn        = string   # Opcional, default: null - ARN de una cola existente (no se crea DLQ propia)
+      dead_letter_target_key        = string   # Opcional, default: null - Clave de otra cola de sqs_config (no se crea DLQ propia)
     }
     lambda_trigger = {        # Opcional - Configuración de Lambda trigger
-      enabled                            = bool
+      enabled                            = bool         # false = NO se crea el mapping
+      paused                             = bool         # Opcional, default: false - true = se crea deshabilitado
       function_arn                       = string
       batch_size                         = number   # Opcional, default: 10
       maximum_batching_window_in_seconds = number   # Opcional, default: 0
@@ -300,7 +305,9 @@ Cuando se especifica `redrive_policy`:
 | Parámetro | Descripción | Tipo | Requerido | Default |
 |-----------|-------------|------|-----------|---------|
 | max_receive_count | Número máximo de veces que un mensaje puede ser recibido antes de ser enviado a la DLQ | number | sí | - |
-| dlq_message_retention_seconds | Tiempo de retención de mensajes en la DLQ (en segundos) | number | no | 1209600 (14 días) |
+| dlq_message_retention_seconds | Tiempo de retención de mensajes en la DLQ (en segundos). Se ignora si se usa un destino externo | number | no | 1209600 (14 días) |
+| dead_letter_target_arn | ARN de una cola existente (fuera del módulo) que actúa como DLQ. Excluyente con `dead_letter_target_key` | string | no | null |
+| dead_letter_target_key | Clave de **otra** cola definida en el mismo `sqs_config` que actúa como DLQ. Excluyente con `dead_letter_target_arn` | string | no | null |
 
 ### Diferencia con `dead_letter_queue`
 
@@ -310,6 +317,29 @@ Cuando se especifica `redrive_policy`:
 | `redrive_policy = { ... }` | Crea una DLQ real y configura la redirección automática de mensajes fallidos | Sí | Sí |
 
 > **Nota**: Ambos parámetros son independientes. Use `redrive_policy` cuando necesite que los mensajes fallidos se muevan automáticamente a una DLQ. Use `dead_letter_queue = true` únicamente si quiere crear una cola con naming de DLQ (por ejemplo, para usarla como target de otra cola configurada externamente).
+
+### Redrive hacia una cola existente
+
+Si ya cuenta con la cola de fallos (creada fuera del módulo, o definida como otra entrada de `sqs_config`), indique el destino en `redrive_policy`. En ese caso el módulo **no** crea su DLQ `-dlq-{key}` para esa cola:
+
+```hcl
+"orders" = {
+  # ... configuración de la cola ...
+  redrive_policy = {
+    max_receive_count      = 3
+    dead_letter_target_key = "orders-failed"   # clave de otra cola del mismo sqs_config
+    # dead_letter_target_arn = "arn:aws:sqs:us-east-1:123456789012:orders-failed"  # alternativa: cola fuera del módulo
+  }
+},
+"orders-failed" = {
+  # ... configuración de la cola de fallos (dead_letter_queue = false si se quiere el nombre sqs-orders-failed) ...
+}
+```
+
+- Solo se puede definir uno de `dead_letter_target_arn` o `dead_letter_target_key`; la clave debe existir en `sqs_config` y ser distinta de la propia cola (validado con `terraform validate`/`plan`).
+- Estos destinos se aplican con el recurso `aws_sqs_queue_redrive_policy` (`aws_sqs_queue_redrive_policy.external["{key}"]`) y no con el atributo en línea de `aws_sqs_queue`: una instancia de `aws_sqs_queue.sqs` no puede referenciar el ARN de otra instancia del mismo recurso sin generar un ciclo. Con la DLQ propia del módulo no cambia nada (sigue en línea).
+- Para adoptar un redrive ya existente en AWS: `terraform import 'module.<nombre>.aws_sqs_queue_redrive_policy.external["orders"]' <queue_url>`.
+- El módulo no administra `redrive_allow_policy` (la cola destino puede restringir qué colas origen la usan); si la cola destino lo requiere, configúrelo donde se crea esa cola.
 
 ### Ejemplo completo con DLQ
 
@@ -408,13 +438,22 @@ El módulo permite configurar opcionalmente una función Lambda como consumidor 
 
 | Parámetro | Descripción | Tipo | Requerido | Default |
 |-----------|-------------|------|-----------|---------|
-| enabled | Activa o desactiva el trigger | bool | sí | - |
+| enabled | Controla si el mapping **se crea**. Con `false` el `aws_lambda_event_source_mapping` no existe (si ya existía, se destruye) | bool | sí | - |
+| paused | Con `true` el mapping se crea (o se mantiene) con `enabled = false` en AWS, sin destruirlo. Solo aplica si `enabled = true` | bool | no | false |
 | function_arn | ARN de la función Lambda | string | sí | - |
 | batch_size | Número máximo de mensajes por lote | number | no | 10 |
 | maximum_batching_window_in_seconds | Tiempo máximo de espera para acumular mensajes en un lote | number | no | 0 |
 | maximum_concurrency | Número máximo de invocaciones concurrentes (scaling_config) | number | no | null |
 | function_response_types | Tipos de respuesta de la función. Use `["ReportBatchItemFailures"]` para reporte de fallos parciales | list(string) | no | [] |
 | filter_criteria | Lista de filtros de eventos. Cada filtro tiene un `pattern` JSON (hasta 4096 caracteres). Máximo 5 filtros. Si al menos uno coincide, Lambda procesa el evento. Ver [Filter Rule Syntax](https://docs.aws.amazon.com/lambda/latest/dg/invocation-eventfiltering.html#filtering-syntax) | list(object({pattern=string})) | no | [] |
+
+> **`enabled` vs `paused`**: `enabled` decide si el recurso existe; `paused` decide si el recurso, existiendo, procesa mensajes. `enabled = false` destruye el mapping, mientras que `enabled = true` con `paused = true` lo conserva deshabilitado (útil para adoptar un mapping pausado existente, o para pausarlo y reactivarlo sin recrearlo). Si `enabled = false`, `paused` se ignora.
+>
+> | `enabled` | `paused` | Resultado |
+> |-----------|----------|-----------|
+> | `true` | `false` (default) | Mapping creado y activo |
+> | `true` | `true` | Mapping creado y deshabilitado |
+> | `false` | cualquiera | El mapping no existe |
 
 > **Nota**: Si no se especifica `lambda_trigger` o se establece como `null`, no se creará ningún event source mapping para esa cola. La función Lambda debe tener los permisos IAM necesarios para consumir de la cola SQS (`sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:GetQueueAttributes`).
 
@@ -439,7 +478,7 @@ El módulo permite configurar opcionalmente una función Lambda como consumidor 
 | queue_arns | ARNs de las colas SQS creadas |
 | queue_names | Nombres de las colas SQS creadas |
 | lambda_event_source_mappings | Información de los Lambda triggers configurados, incluyendo UUID, ARN de la función y estado |
-| dlq_arns | ARNs de las Dead Letter Queues creadas (solo colas con `redrive_policy` configurado) |
+| dlq_arns | ARNs de las Dead Letter Queues creadas (solo colas con `redrive_policy` sin destino externo) |
 | dlq_urls | URLs de las Dead Letter Queues creadas |
 | dlq_names | Nombres de las Dead Letter Queues creadas |
 

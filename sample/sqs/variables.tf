@@ -66,8 +66,15 @@ variable "sqs_config" {
     }))
     application    = string
     additional_tags = optional(map(string), {})
+    redrive_policy = optional(object({
+      max_receive_count             = number
+      dlq_message_retention_seconds = optional(number, 1209600)
+      dead_letter_target_arn        = optional(string, null)
+      dead_letter_target_key        = optional(string, null)
+    }), null)
     lambda_trigger = optional(object({
       enabled                            = bool
+      paused                             = optional(bool, false)
       function_arn                       = string
       batch_size                         = optional(number, 10)
       maximum_batching_window_in_seconds = optional(number, 0)

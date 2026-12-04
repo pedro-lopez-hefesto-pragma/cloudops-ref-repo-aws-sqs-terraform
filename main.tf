@@ -12,9 +12,16 @@ locals {
     }
   }
 
-  # Filtrar colas que tienen redrive_policy configurado (necesitan DLQ)
+  # Colas con redrive_policy SIN destino externo: el módulo crea su propia DLQ
   queues_with_dlq = {
-    for k, v in var.sqs_config : k => v if v.redrive_policy != null
+    for k, v in var.sqs_config : k => v
+    if v.redrive_policy != null && v.redrive_policy.dead_letter_target_arn == null && v.redrive_policy.dead_letter_target_key == null
+  }
+
+  # Colas con redrive_policy hacia un destino existente (ARN externo o clave de otra cola del mapa)
+  queues_with_external_redrive = {
+    for k, v in var.sqs_config : k => v
+    if v.redrive_policy != null && (v.redrive_policy.dead_letter_target_arn != null || v.redrive_policy.dead_letter_target_key != null)
   }
 
   # Generar nombres de DLQ
@@ -94,8 +101,9 @@ resource "aws_sqs_queue" "sqs" {
   sqs_managed_sse_enabled = each.value["kms_master_key_id"] == "" ? true : null
   kms_master_key_id       = each.value["kms_master_key_id"] != "" ? each.value["kms_master_key_id"] : null
 
-  # Redrive Policy — redirige mensajes fallidos a la DLQ
-  redrive_policy = each.value.redrive_policy != null ? jsonencode({
+  # Redrive Policy — redirige mensajes fallidos a la DLQ creada por el módulo.
+  # Si la cola usa un destino externo, se configura en aws_sqs_queue_redrive_policy.external
+  redrive_policy = contains(keys(local.queues_with_dlq), each.key) ? jsonencode({
     deadLetterTargetArn = aws_sqs_queue.dlq[each.key].arn
     maxReceiveCount     = each.value.redrive_policy.max_receive_count
   }) : null
@@ -107,6 +115,23 @@ resource "aws_sqs_queue" "sqs" {
     },
     each.value["additional_tags"]
   )
+}
+
+###########################################
+######## Redrive hacia cola existente #####
+###########################################
+
+# Se usa un recurso aparte (y no el atributo en línea) porque una cola del mapa no puede
+# referenciar el ARN de otra instancia de aws_sqs_queue.sqs sin crear un ciclo.
+resource "aws_sqs_queue_redrive_policy" "external" {
+  provider  = aws.project
+  for_each  = local.queues_with_external_redrive
+  queue_url = aws_sqs_queue.sqs[each.key].id
+
+  redrive_policy = jsonencode({
+    deadLetterTargetArn = each.value.redrive_policy.dead_letter_target_arn != null ? each.value.redrive_policy.dead_letter_target_arn : aws_sqs_queue.sqs[each.value.redrive_policy.dead_letter_target_key].arn
+    maxReceiveCount     = each.value.redrive_policy.max_receive_count
+  })
 }
 
 # Configuración de políticas de acceso para las colas SQS
@@ -180,7 +205,8 @@ data "aws_iam_policy_document" "combined" {
 ###########################################
 
 locals {
-  # Filtrar solo las colas que tienen lambda_trigger configurado y habilitado
+  # Filtrar solo las colas que tienen lambda_trigger configurado y habilitado.
+  # enabled = false NO crea el mapping; para crearlo deshabilitado usar paused = true.
   lambda_triggers = {
     for k, v in var.sqs_config : k => v.lambda_trigger
     if v.lambda_trigger != null && v.lambda_trigger.enabled
@@ -217,5 +243,6 @@ resource "aws_lambda_event_source_mapping" "sqs_trigger" {
     }
   }
 
-  enabled = true
+  # paused = true mantiene el mapping pero deshabilitado (default false => enabled = true)
+  enabled = !each.value.paused
 }

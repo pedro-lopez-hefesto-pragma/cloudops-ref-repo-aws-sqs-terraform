@@ -27,9 +27,14 @@ variable "sqs_config" {
     redrive_policy = optional(object({
       max_receive_count             = number
       dlq_message_retention_seconds = optional(number, 1209600) # 14 días por defecto
+      # Destino externo (opcional). Si se define uno de los dos, el módulo NO crea su DLQ
+      # propia para esta cola y apunta el redrive al destino indicado.
+      dead_letter_target_arn = optional(string, null) # ARN de una cola existente fuera del módulo
+      dead_letter_target_key = optional(string, null) # Clave de otra cola de este mismo sqs_config
     }), null)
     lambda_trigger = optional(object({
-      enabled                            = bool
+      enabled                            = bool                  # false = NO se crea el mapping
+      paused                             = optional(bool, false) # true = se crea (o se mantiene) deshabilitado
       function_arn                       = string
       batch_size                         = optional(number, 10)
       maximum_batching_window_in_seconds = optional(number, 0)
@@ -43,6 +48,21 @@ variable "sqs_config" {
   validation {
     condition     = length(var.sqs_config) > 0
     error_message = "Al menos una configuración de cola SQS debe ser proporcionada."
+  }
+  validation {
+    condition = alltrue([
+      for k, v in var.sqs_config :
+      v.redrive_policy == null || !(v.redrive_policy.dead_letter_target_arn != null && v.redrive_policy.dead_letter_target_key != null)
+    ])
+    error_message = "En redrive_policy solo se puede definir uno de: dead_letter_target_arn o dead_letter_target_key."
+  }
+  validation {
+    condition = alltrue([
+      for k, v in var.sqs_config :
+      v.redrive_policy == null || v.redrive_policy.dead_letter_target_key == null ||
+      (v.redrive_policy.dead_letter_target_key != k && contains(keys(var.sqs_config), coalesce(v.redrive_policy.dead_letter_target_key, k)))
+    ])
+    error_message = "redrive_policy.dead_letter_target_key debe ser la clave de OTRA cola definida en sqs_config."
   }
 }
 

@@ -132,5 +132,39 @@ sqs_config = {
       backup-policy = "none"
       data-classification = "confidential"
     }
+  },
+  # Redrive hacia otra cola de este mismo mapa (no se crea DLQ propia) y trigger pausado
+  "invoices" = {
+    application               = "invoices"
+    delay_seconds             = 0
+    max_message_size          = 262144
+    message_retention_seconds = 345600
+    receive_wait_time_seconds = 0
+    visibility_timeout_seconds = 30
+    fifo_queue                = false
+    kms_master_key_id         = "alias/aws/sqs"
+    dead_letter_queue         = false
+    statements                = []
+    redrive_policy = {
+      max_receive_count      = 3
+      dead_letter_target_key = "invoices-failed"  # o dead_letter_target_arn = "arn:aws:sqs:..."
+    }
+    lambda_trigger = {
+      enabled      = true   # el mapping existe...
+      paused       = true   # ...pero deshabilitado
+      function_arn = "arn:aws:lambda:us-east-1:123456789012:function:process-invoices"
+    }
+  },
+  "invoices-failed" = {
+    application               = "invoices"
+    delay_seconds             = 0
+    max_message_size          = 262144
+    message_retention_seconds = 1209600
+    receive_wait_time_seconds = 0
+    visibility_timeout_seconds = 30
+    fifo_queue                = false
+    kms_master_key_id         = "alias/aws/sqs"
+    dead_letter_queue         = false
+    statements                = []
   }
 }
