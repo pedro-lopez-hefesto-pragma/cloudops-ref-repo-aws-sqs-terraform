@@ -49,20 +49,31 @@ variable "sqs_config" {
     condition     = length(var.sqs_config) > 0
     error_message = "Al menos una configuración de cola SQS debe ser proporcionada."
   }
+  # Las condiciones usan el operador condicional (y no && / ||) para proteger el acceso a
+  # redrive_policy: antes de Terraform 1.12 los operadores lógicos no cortocircuitan.
   validation {
     condition = alltrue([
       for k, v in var.sqs_config :
-      v.redrive_policy == null || !(v.redrive_policy.dead_letter_target_arn != null && v.redrive_policy.dead_letter_target_key != null)
+      v.redrive_policy == null ? true : !(v.redrive_policy.dead_letter_target_arn != null && v.redrive_policy.dead_letter_target_key != null)
     ])
     error_message = "En redrive_policy solo se puede definir uno de: dead_letter_target_arn o dead_letter_target_key."
   }
   validation {
     condition = alltrue([
       for k, v in var.sqs_config :
-      v.redrive_policy == null || v.redrive_policy.dead_letter_target_key == null ||
-      (v.redrive_policy.dead_letter_target_key != k && contains(keys(var.sqs_config), coalesce(v.redrive_policy.dead_letter_target_key, k)))
+      v.redrive_policy == null ? true : (v.redrive_policy.dead_letter_target_key == null ? true : (v.redrive_policy.dead_letter_target_key != k && contains(keys(var.sqs_config), v.redrive_policy.dead_letter_target_key)))
     ])
     error_message = "redrive_policy.dead_letter_target_key debe ser la clave de OTRA cola definida en sqs_config."
+  }
+  validation {
+    condition = alltrue([
+      for k, v in var.sqs_config :
+      v.redrive_policy == null ? true : (
+        (v.redrive_policy.dead_letter_target_arn == null ? true : length(v.redrive_policy.dead_letter_target_arn) > 0) &&
+        (v.redrive_policy.dead_letter_target_key == null ? true : length(v.redrive_policy.dead_letter_target_key) > 0)
+      )
+    ])
+    error_message = "redrive_policy.dead_letter_target_arn y redrive_policy.dead_letter_target_key no pueden ser cadenas vacías."
   }
 }
 

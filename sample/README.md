@@ -57,6 +57,7 @@ El archivo `terraform.tfvars.sample` incluye ejemplos para:
 3. **Configuración de políticas de acceso** para permitir que servicios como Lambda y SNS interactúen con las colas
 4. **Configuración de alarmas** para monitorear la profundidad de las colas y los mensajes en las DLQ
 5. **Lambda trigger** configurado en la cola `orders` con batching, concurrencia limitada y reporte de fallos parciales
+6. **Redrive hacia una cola existente** (`invoices` -> `invoices-failed`, sin DLQ propia del módulo) y **Lambda trigger pausado** (`paused = true`)
 
 ## Personalización
 
@@ -75,4 +76,3 @@ Puedes personalizar este ejemplo modificando:
 - Considera los costos asociados con el uso de SQS y CloudWatch Alarms
 
 Este módulo ha sido desarrollado siguiendo los estándares de Pragma CloudOps, garantizando una implementación segura, escalable y optimizada que cumple con todas las políticas de la organización. Pragma CloudOps recomienda revisar este código con su equipo de infraestructura antes de implementarlo en producción.
-6. **Redrive hacia una cola existente** (`invoices` -> `invoices-failed`, sin DLQ propia del módulo) y **Lambda trigger pausado** (`paused = true`)

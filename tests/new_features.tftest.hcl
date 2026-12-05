@@ -101,7 +101,7 @@ run "redrive_por_clave" {
         dead_letter_queue          = false
         statements                 = []
         redrive_policy = {
-          max_receive_count      = 3
+          max_receive_count      = 7
           dead_letter_target_key = "orders-failed"
         }
       }
@@ -133,7 +133,7 @@ run "redrive_por_clave" {
     error_message = "El destino debe ser el ARN de la cola orders-failed"
   }
   assert {
-    condition     = jsondecode(aws_sqs_queue_redrive_policy.external["orders"].redrive_policy).maxReceiveCount == 3
+    condition     = jsondecode(aws_sqs_queue_redrive_policy.external["orders"].redrive_policy).maxReceiveCount == 7
     error_message = "maxReceiveCount"
   }
 }
@@ -155,7 +155,7 @@ run "redrive_por_arn" {
         dead_letter_queue          = false
         statements                 = []
         redrive_policy = {
-          max_receive_count      = 3
+          max_receive_count      = 5
           dead_letter_target_arn = "arn:aws:sqs:us-east-1:123456789012:existing-failed"
         }
       }
@@ -169,6 +169,10 @@ run "redrive_por_arn" {
   assert {
     condition     = jsondecode(aws_sqs_queue_redrive_policy.external["orders"].redrive_policy).deadLetterTargetArn == "arn:aws:sqs:us-east-1:123456789012:existing-failed"
     error_message = "El destino debe ser el ARN externo"
+  }
+  assert {
+    condition     = jsondecode(aws_sqs_queue_redrive_policy.external["orders"].redrive_policy).maxReceiveCount == 5
+    error_message = "maxReceiveCount debe tomarse de la configuracion"
   }
 }
 
@@ -230,6 +234,15 @@ run "mezcla_dlq_modulo_y_externo" {
   assert {
     condition     = jsondecode(aws_sqs_queue.sqs["a"].redrive_policy).deadLetterTargetArn == aws_sqs_queue.dlq["a"].arn
     error_message = "a conserva el redrive en linea hacia su DLQ"
+  }
+  assert {
+    condition     = aws_sqs_queue.sqs["a"].redrive_policy == local.inline_redrive_policy["a"]
+    error_message = "La cola usa el redrive en linea calculado por el modulo"
+  }
+  # La cola con destino externo no declara redrive en linea: lo gestiona solo el recurso externo
+  assert {
+    condition     = local.inline_redrive_policy["b"] == null && local.inline_redrive_policy["b-failed"] == null
+    error_message = "Una cola con destino externo no debe gestionar redrive en linea (doble gestion)"
   }
 }
 
@@ -386,6 +399,62 @@ run "rechaza_clave_propia" {
         redrive_policy = {
           max_receive_count      = 3
           dead_letter_target_key = "orders"
+        }
+      }
+    }
+  }
+
+  expect_failures = [var.sqs_config]
+}
+
+run "rechaza_clave_vacia" {
+  command   = plan
+  providers = { aws.project = aws.project }
+
+  variables {
+    sqs_config = {
+      orders = {
+        application                = "app"
+        delay_seconds              = 0
+        max_message_size           = 262144
+        message_retention_seconds  = 345600
+        receive_wait_time_seconds  = 0
+        visibility_timeout_seconds = 30
+        fifo_queue                 = false
+        kms_master_key_id          = ""
+        dead_letter_queue          = false
+        statements                 = []
+        redrive_policy = {
+          max_receive_count      = 3
+          dead_letter_target_key = ""
+        }
+      }
+    }
+  }
+
+  expect_failures = [var.sqs_config]
+}
+
+run "rechaza_arn_vacio" {
+  command   = plan
+  providers = { aws.project = aws.project }
+
+  variables {
+    sqs_config = {
+      orders = {
+        application                = "app"
+        delay_seconds              = 0
+        max_message_size           = 262144
+        message_retention_seconds  = 345600
+        receive_wait_time_seconds  = 0
+        visibility_timeout_seconds = 30
+        fifo_queue                 = false
+        kms_master_key_id          = ""
+        dead_letter_queue          = false
+        statements                 = []
+        redrive_policy = {
+          max_receive_count      = 3
+          dead_letter_target_arn = ""
         }
       }
     }

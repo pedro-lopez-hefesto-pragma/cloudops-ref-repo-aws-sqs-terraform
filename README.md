@@ -338,6 +338,8 @@ Si ya cuenta con la cola de fallos (creada fuera del módulo, o definida como ot
 
 - Solo se puede definir uno de `dead_letter_target_arn` o `dead_letter_target_key`; la clave debe existir en `sqs_config` y ser distinta de la propia cola (validado con `terraform validate`/`plan`).
 - Estos destinos se aplican con el recurso `aws_sqs_queue_redrive_policy` (`aws_sqs_queue_redrive_policy.external["{key}"]`) y no con el atributo en línea de `aws_sqs_queue`: una instancia de `aws_sqs_queue.sqs` no puede referenciar el ARN de otra instancia del mismo recurso sin generar un ciclo. Con la DLQ propia del módulo no cambia nada (sigue en línea).
+- `dead_letter_target_arn` debe ser conocido en el plan (un literal, un `data "aws_sqs_queue"` o un ARN construido con una cadena interpolada, que requiere Terraform 1.6+). No pase `aws_sqs_queue.x.arn` de un recurso creado en el mismo `apply`: la pertenencia de la cola a `for_each` depende de que el valor no sea `null`, y un valor desconocido en el plan hace fallar el módulo (`Invalid for_each argument`). Para colas del mismo `sqs_config` use `dead_letter_target_key`.
+- Ninguno de los dos campos admite una cadena vacía.
 - Para adoptar un redrive ya existente en AWS: `terraform import 'module.<nombre>.aws_sqs_queue_redrive_policy.external["orders"]' <queue_url>`.
 - El módulo no administra `redrive_allow_policy` (la cola destino puede restringir qué colas origen la usan); si la cola destino lo requiere, configúrelo donde se crea esa cola.
 
