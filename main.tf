@@ -219,7 +219,7 @@ locals {
   # enabled = false NO crea el mapping; para crearlo deshabilitado usar paused = true.
   lambda_triggers = {
     for k, v in var.sqs_config : k => v.lambda_trigger
-    if v.lambda_trigger != null && v.lambda_trigger.enabled
+    if v.lambda_trigger == null ? false : v.lambda_trigger.enabled
   }
 }
 

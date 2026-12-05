@@ -25,6 +25,11 @@ usa [Semantic Versioning](https://semver.org/).
 - Pruebas con `terraform test` y `mock_provider` en `tests/` (retrocompatibilidad
   y funcionalidad nueva).
 
+### Fixed
+- `local.lambda_triggers` usaba `&&` sobre `lambda_trigger` (que puede ser `null`),
+  lo que fallaba en Terraform < 1.12 para cualquier cola sin `lambda_trigger`. Se
+  reescribe con el operador condicional; el plan resultante es el mismo.
+
 ### Compatibilidad
 - Retrocompatible: sin los campos nuevos el módulo genera los mismos recursos,
   claves de `for_each`, nombres físicos y atributos que `v1.0.5`.

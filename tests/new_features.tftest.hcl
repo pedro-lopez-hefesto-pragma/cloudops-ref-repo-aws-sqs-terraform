@@ -462,3 +462,68 @@ run "rechaza_arn_vacio" {
 
   expect_failures = [var.sqs_config]
 }
+
+# Consumidor con colas con y sin redrive_policy / lambda_trigger (null explicito u omitido):
+# no debe fallar en ninguna version de Terraform soportada (antes de 1.12 && y || no cortocircuitan)
+run "colas_con_y_sin_redrive_ni_trigger" {
+  providers = { aws.project = aws.project }
+
+  variables {
+    sqs_config = {
+      plain = {
+        application                = "app"
+        delay_seconds              = 0
+        max_message_size           = 262144
+        message_retention_seconds  = 345600
+        receive_wait_time_seconds  = 0
+        visibility_timeout_seconds = 30
+        fifo_queue                 = false
+        kms_master_key_id          = ""
+        dead_letter_queue          = false
+        statements                 = []
+        redrive_policy             = null
+        lambda_trigger             = null
+      }
+      with-dlq = {
+        application                = "app"
+        delay_seconds              = 0
+        max_message_size           = 262144
+        message_retention_seconds  = 345600
+        receive_wait_time_seconds  = 0
+        visibility_timeout_seconds = 30
+        fifo_queue                 = false
+        kms_master_key_id          = ""
+        dead_letter_queue          = false
+        statements                 = []
+        redrive_policy = {
+          max_receive_count = 3
+        }
+      }
+      with-trigger = {
+        application                = "app"
+        delay_seconds              = 0
+        max_message_size           = 262144
+        message_retention_seconds  = 345600
+        receive_wait_time_seconds  = 0
+        visibility_timeout_seconds = 30
+        fifo_queue                 = false
+        kms_master_key_id          = ""
+        dead_letter_queue          = false
+        statements                 = []
+        lambda_trigger = {
+          enabled      = true
+          function_arn = "arn:aws:lambda:us-east-1:123456789012:function:worker"
+        }
+      }
+    }
+  }
+
+  assert {
+    condition     = keys(aws_sqs_queue.dlq) == ["with-dlq"] && length(aws_sqs_queue_redrive_policy.external) == 0
+    error_message = "Solo with-dlq tiene DLQ propia y no hay redrive externo"
+  }
+  assert {
+    condition     = keys(aws_lambda_event_source_mapping.sqs_trigger) == ["with-trigger"] && aws_lambda_event_source_mapping.sqs_trigger["with-trigger"].enabled == true
+    error_message = "Solo with-trigger tiene mapping, activo por defecto"
+  }
+}
